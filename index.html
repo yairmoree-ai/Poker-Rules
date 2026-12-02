@@ -474,21 +474,32 @@ const _rbTokens = (q) => {
   return [...new Set(out)];
 };
 const _rbIndex = TDA_DB.map(r => ({ r, t:_rbNorm(r.t), en:_rbNorm(r.en), k:_rbNorm(r.k), x:_rbNorm(r.x) }));
+const _rbDfCache = {};
+const _rbWeight = (w) => {
+  if (_rbDfCache[w] === undefined) {
+    let df = 0;
+    for (const it of _rbIndex) if ((it.t + " " + it.k + " " + it.x).includes(w)) df++;
+    _rbDfCache[w] = Math.log(1 + _rbIndex.length / (1 + df));
+  }
+  return _rbDfCache[w];
+};
 function searchTdaDb(q, limit = 6) {
   const raw = String(q||"").trim();
   if (raw.length < 2) return [];
-  const nums = (raw.match(/\d+/g) || []).map(Number).filter(n => n>=1 && n<=74);
+  const isRef = /^[\d\s,.\-]+$/.test(raw) || /(כלל|כללים|סעיף|rule)\s*-?\s*\d/i.test(raw);
+  const nums = isRef ? (raw.match(/\d+/g) || []).map(Number).filter(n => n>=1 && n<=74) : [];
   const toks = _rbTokens(raw.replace(/\d+/g," "));
   const scored = [];
   for (const it of _rbIndex) {
     let sc = 0;
     if (nums.includes(it.r.n)) sc += 100;
     for (const w of toks) {
-      if (it.t.includes(w)) sc += 6;
-      if (it.en.includes(w)) sc += 4;
-      if (it.k.includes(w)) sc += 4;
+      const wt = _rbWeight(w);
+      if (it.t.includes(w)) sc += 6 * wt;
+      if (it.en.includes(w)) sc += 4 * wt;
+      if (it.k.includes(w)) sc += 5 * wt;
       const m = it.x.split(w).length - 1;
-      if (m > 0) sc += Math.min(m, 3);
+      if (m > 0) sc += Math.min(m, 3) * 0.7 * wt;
     }
     if (sc > 0) scored.push({ ...it.r, score: sc });
   }
