@@ -28,6 +28,7 @@
 const _warn = console.warn;
 console.warn = (...args) => { if(args[0]&&args[0].includes('Babel')) return; _warn.apply(console, args); };
 </script>
+<script src="tda-rules.js"></script>
 <script type="text/babel" data-presets="react">
 const { useState, useRef } = React;
 
@@ -456,7 +457,46 @@ function buildExam() {
   });
 }
 
-const COLORS = { home:"#c8a96e", learn:"#7eb8a4", addendum:"#5b9bd5", practice:"#8b7cb8", exam:"#e07b6a", search:"#5fc4b8", scenario:"#e0a050" };
+
+// ── חיפוש מקומי במאגר החוקים (ללא AI) ──
+const _rbNorm = (t) => String(t||"").toLowerCase().replace(/[\u0591-\u05C7]/g,"").replace(/["'`׳״’]/g,"").replace(/[.,;:!?()\[\]{}\-–—/\\]/g," ").replace(/\s+/g," ").trim();
+const _rbStop = new Set(["מה","מי","איך","למה","האם","אם","את","של","על","עם","אל","זה","זו","הוא","היא","לא","כן","או","גם","כי","אבל","עד","כל","יש","אין","רק","אני","אתה","שחקן","שחקנים","יד","מה","קורה","עושים","צריך","לעשות","הדין","כלל","כללים"]);
+const _rbTokens = (q) => {
+  const out = [];
+  for (const w of _rbNorm(q).split(" ")) {
+    if (!w || _rbStop.has(w)) continue;
+    out.push(w);
+    if (w.length > 4 && /(ים|ות)$/.test(w)) out.push(w.slice(0,-2));
+    // הסרת תחיליות נפוצות בעברית (ה, ו, ב, ל, מ, ש, כ, ושה...)
+    let b = w;
+    while (b.length > 3 && /^[הובלמשכ]/.test(b)) { b = b.slice(1); if (b.length>=3) out.push(b); }
+  }
+  return [...new Set(out)];
+};
+const _rbIndex = TDA_DB.map(r => ({ r, t:_rbNorm(r.t), en:_rbNorm(r.en), k:_rbNorm(r.k), x:_rbNorm(r.x) }));
+function searchTdaDb(q, limit = 6) {
+  const raw = String(q||"").trim();
+  if (raw.length < 2) return [];
+  const nums = (raw.match(/\d+/g) || []).map(Number).filter(n => n>=1 && n<=74);
+  const toks = _rbTokens(raw.replace(/\d+/g," "));
+  const scored = [];
+  for (const it of _rbIndex) {
+    let sc = 0;
+    if (nums.includes(it.r.n)) sc += 100;
+    for (const w of toks) {
+      if (it.t.includes(w)) sc += 6;
+      if (it.en.includes(w)) sc += 4;
+      if (it.k.includes(w)) sc += 4;
+      const m = it.x.split(w).length - 1;
+      if (m > 0) sc += Math.min(m, 3);
+    }
+    if (sc > 0) scored.push({ ...it.r, score: sc });
+  }
+  scored.sort((a,b) => b.score - a.score || a.n - b.n);
+  return scored.slice(0, limit);
+}
+
+const COLORS = { home:"#c8a96e", learn:"#7eb8a4", addendum:"#5b9bd5", practice:"#8b7cb8", exam:"#e07b6a", search:"#5fc4b8", scenario:"#e0a050", rulebook:"#d9b44a" };
 
 // flatten all rules for search
 const allRules = chapters.flatMap(ch => ch.rules.map(r => ({ ...r, chapterTitle: ch.title, chapterColor: ch.color, chapterId: ch.id })));
@@ -487,6 +527,8 @@ function App() {
 
   // search
   const [searchQuery, setSearchQuery] = useState("");
+  const [rbQuery, setRbQuery] = useState("");
+  const [rbOpen, setRbOpen] = useState({});
 
   // scenario
   const [scenario, setScenario] = useState("");
@@ -757,7 +799,10 @@ function App() {
       const payload = JSON.stringify({
         model: "claude-sonnet-4-5",
         max_tokens: 1000,
-        system: TDA_SYSTEM_PROMPT,
+        system: TDA_SYSTEM_PROMPT + (() => {
+          const hits = searchTdaDb(userMsg, 4);
+          return hits.length ? "\n\nנוסח הכללים הרלוונטיים מהמאגר (TDA 2026). הסתמך עליהם ועל מספריהם הרשמיים, וציין את מספר הכלל הרשמי:\n\n" + hits.map(r => "כלל " + r.n + " (" + r.en + "): " + r.x).join("\n\n") : "";
+        })(),
         messages,
       });
 
@@ -847,6 +892,7 @@ function App() {
           <NavBtn m="home" ic="🏠" lb="בית" />
           <NavBtn m="learn" ic="📖" lb="לימוד" />
           <NavBtn m="addendum" ic="🖼️" lb="נספח" />
+          <NavBtn m="rulebook" ic="📚" lb="ספר חוקים" />
           <NavBtn m="search" ic="🔍" lb="חיפוש" />
           <NavBtn m="practice" ic="🎯" lb="תרגול" />
           <NavBtn m="exam" ic="🏆" lb="הסמכה" />
@@ -872,6 +918,7 @@ function App() {
             {[
               ["📖","לימוד חוקים","6 פרקים, 25+ כללים בעברית","learn"],
               ["🖼️","נספח דוגמאות","8 מצבים אמיתיים עם פתרונות","addendum"],
+              ["📚","ספר החוקים המלא","כל 74 הכללים של TDA 2026 + שאל שאלה וקבל את הכלל המתאים (ללא AI)","rulebook"],
               ["🔍","חיפוש","חפש כל כלל לפי מילת מפתח","search"],
               ["🎯","תרגול","15 שאלות על הכללים החשובים","practice"],
               ["🏆","מבחן הסמכה","40 שאלות – נדרש 90% כמו TDA האמיתי","exam"],
@@ -1002,6 +1049,47 @@ function App() {
         })()}
 
         {/* SEARCH */}
+        {mode==="rulebook" && (() => {
+          const q = rbQuery.trim();
+          const hits = q.length >= 2 ? searchTdaDb(q, 6) : [];
+          const list = q.length >= 2 ? hits : TDA_DB;
+          const toggle = (n) => setRbOpen(o => ({ ...o, [n]: !o[n] }));
+          return (
+          <div>
+            <div style={{ fontSize:16, fontWeight:800, color:COLORS.rulebook, marginBottom:4 }}>📚 ספר החוקים המלא – TDA 2026</div>
+            <div style={{ fontSize:12, color:T.text2, marginBottom:12, lineHeight:1.6 }}>כל 74 הכללים, מנוסחים בעברית על בסיס הנוסח הרשמי באנגלית (גרסה 1.1). אפשר לשאול שאלה חופשית, למשל "שחקן הימר לפני התור שלו", או לחפש מספר כלל.</div>
+            <input value={rbQuery} onChange={e => setRbQuery(e.target.value)}
+              placeholder="שאל שאלה או חפש: 'רייז לפני התור', 'כלל 45'…"
+              style={{ width:"100%", padding:"12px 16px", borderRadius:12, border:`1px solid ${COLORS.rulebook}80`, background:"rgba(255,255,255,0.9)", color:T.text, fontSize:14, outline:"none", boxSizing:"border-box", marginBottom:12, direction:"rtl", fontFamily:"inherit" }} />
+            {q.length >= 2 && hits.length === 0 && (
+              <div style={{ textAlign:"center", color:T.text2, fontSize:14, padding:"24px 0" }}>לא נמצא כלל מתאים. נסו מילים אחרות, או שאלו את ה-AI.</div>
+            )}
+            {q.length >= 2 && hits.length > 0 && (
+              <div style={{ fontSize:12, color:T.text2, marginBottom:8 }}>הכללים הרלוונטיים ביותר לשאלה שלך:</div>
+            )}
+            {list.map((r, i) => {
+              const open = q.length >= 2 ? (rbOpen[r.n] !== false && (i < 2 || rbOpen[r.n])) : !!rbOpen[r.n];
+              return (
+              <div key={r.n} style={{ marginBottom:8, borderRadius:12, border:`1px solid ${COLORS.rulebook}55`, background:T.bgCard, overflow:"hidden" }}>
+                <button onClick={() => toggle(r.n)} style={{ width:"100%", display:"flex", alignItems:"center", gap:10, padding:"11px 13px", background:"transparent", border:"none", cursor:"pointer", textAlign:"right", direction:"rtl" }}>
+                  <div style={S.badge(COLORS.rulebook)}>{r.n}</div>
+                  <div style={{ flex:1 }}>
+                    <div style={{ fontWeight:700, fontSize:14, color:COLORS.rulebook }}>{r.t}</div>
+                    <div style={{ fontSize:11, color:"#8a8070", marginTop:2, direction:"ltr", textAlign:"right" }}>Rule {r.n}: {r.en}</div>
+                  </div>
+                  <span style={{ color:COLORS.rulebook, fontSize:15 }}>{open ? "▲" : "▼"}</span>
+                </button>
+                {open && (
+                  <div style={{ padding:"2px 14px 14px", fontSize:13, lineHeight:1.85, whiteSpace:"pre-wrap", color:T.text, textAlign:"right", direction:"rtl" }}>{r.x}</div>
+                )}
+              </div>
+              );
+            })}
+            <div style={{ marginTop:10, fontSize:11, color:"#8a8070", lineHeight:1.6 }}>הנוסח כאן מותאם לקורא הישראלי ואינו תרגום רשמי. במקרה של ספק, הנוסח האנגלי של ה-TDA הוא המחייב.</div>
+          </div>
+          );
+        })()}
+
         {mode==="search" && (
           <div>
             <div style={{ fontSize:16, fontWeight:800, color:COLORS.search, marginBottom:13 }}>🔍 חיפוש כללים</div>
