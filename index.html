@@ -574,6 +574,7 @@ function App() {
   const [rbQuery, setRbQuery] = useState("");
   const [rbOpen, setRbOpen] = useState({});
   const [qkOpen, setQkOpen] = useState({});
+  const [qkSel, setQkSel] = useState("");
 
   // scenario
   const [scenario, setScenario] = useState("");
@@ -1176,8 +1177,12 @@ function App() {
               }
               return (
                 <div style={{ marginBottom:14 }}>
-                  <div style={{ fontSize:13, fontWeight:800, color:COLORS.rulebook, marginBottom:7 }}>⚡ מצבים נפוצים בשולחן</div>
-                  {TDA_QUICK.map((x, i) => card(x, i, true))}
+                  <select value={qkSel} onChange={e => setQkSel(e.target.value)}
+                    style={{ width:"100%", padding:"12px 14px", borderRadius:12, border:`2px solid ${COLORS.rulebook}`, background:"rgba(217,180,74,0.10)", color:T.text, fontSize:14, fontWeight:700, direction:"rtl", fontFamily:"inherit", marginBottom:8 }}>
+                    <option value="">⚡ בחר מצב נפוץ בשולחן…</option>
+                    {TDA_QUICK.map((x, i) => <option key={i} value={String(i)}>{x.q}</option>)}
+                  </select>
+                  {qkSel !== "" && TDA_QUICK[Number(qkSel)] && card(TDA_QUICK[Number(qkSel)], "sel", false)}
                 </div>
               );
             })()}
