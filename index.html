@@ -31,7 +31,7 @@ console.warn = (...args) => { if(args[0]&&args[0].includes('Babel')) return; _wa
 <script src="tda-rules.js"></script>
 <script>
 // הגנה: אם tda-rules.js לא נטען, האפליקציה עדיין עולה (בלי ספר החוקים) ומוצגת הודעה
-if (typeof TDA_DB === "undefined") { window.TDA_DB = []; window.TDA_DEALER = []; window.__rulesMissing = true; }
+if (typeof TDA_DB === "undefined") { window.TDA_DB = []; window.TDA_DEALER = []; window.TDA_QUICK = []; window.__rulesMissing = true; }
 // הצגת שגיאה במקום "טוען..." תקוע
 window.addEventListener("error", function(e){
   var r = document.getElementById("root");
@@ -499,11 +499,12 @@ function searchTdaDb(q, limit = 6) {
   if (raw.length < 2) return [];
   const isRef = /^[\d\s,.\-]+$/.test(raw) || /(כלל|כללים|סעיף|rule)\s*-?\s*\d/i.test(raw);
   const nums = isRef ? (raw.match(/\d+/g) || []).map(Number).filter(n => n>=1 && n<=74) : [];
+  const rpm = raw.match(/rp\s*-?\s*(\d+)/i); const rpId = rpm ? "RP-" + rpm[1] : null;
   const toks = _rbTokens(raw.replace(/\d+/g," "));
   const scored = [];
   for (const it of _rbIndex) {
     let sc = 0;
-    if (nums.includes(it.r.n)) sc += 100;
+    if (nums.includes(it.r.n) || (rpId && it.r.n === rpId)) sc += 100;
     for (const w of toks) {
       const wt = _rbWeight(w);
       if (it.t.includes(w)) sc += 6 * wt;
@@ -514,8 +515,29 @@ function searchTdaDb(q, limit = 6) {
     }
     if (sc > 0) scored.push({ ...it.r, score: sc });
   }
-  scored.sort((a,b) => b.score - a.score || a.n - b.n);
+  scored.sort((a,b) => b.score - a.score || String(a.n).localeCompare(String(b.n), undefined, {numeric:true}));
   return scored.slice(0, limit);
+}
+
+const _qkIndex = (typeof TDA_QUICK !== "undefined" ? TDA_QUICK : []).map(it => ({ it, q:_rbNorm(it.q), k:_rbNorm(it.k), a:_rbNorm(it.a) }));
+function searchQuick(q, limit = 2) {
+  const raw = String(q||"").trim();
+  if (raw.length < 3) return [];
+  const toks = _rbTokens(raw.replace(/\d+/g," "));
+  const scored = [];
+  for (const x of _qkIndex) {
+    let sc = 0;
+    for (const w of toks) {
+      const wt = _rbWeight(w);
+      if (x.q.includes(w)) sc += 6 * wt;
+      if (x.k.includes(w)) sc += 5 * wt;
+      if (x.a.includes(w)) sc += 0.7 * wt;
+    }
+    if (sc > 0) scored.push({ ...x.it, score: sc });
+  }
+  scored.sort((a,b) => b.score - a.score);
+  if (!scored.length || scored[0].score < 14) return [];
+  return scored.filter(x => x.score >= scored[0].score * 0.85).slice(0, limit);
 }
 
 const COLORS = { home:"#c8a96e", learn:"#7eb8a4", addendum:"#5b9bd5", practice:"#8b7cb8", exam:"#e07b6a", search:"#5fc4b8", scenario:"#e0a050", rulebook:"#d9b44a" };
@@ -551,6 +573,7 @@ function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [rbQuery, setRbQuery] = useState("");
   const [rbOpen, setRbOpen] = useState({});
+  const [qkOpen, setQkOpen] = useState({});
 
   // scenario
   const [scenario, setScenario] = useState("");
@@ -997,7 +1020,7 @@ function App() {
                         {it.r.length > 0 && (
                           <div style={{ marginTop:6, display:"flex", gap:6, flexWrap:"wrap" }}>
                             {it.r.map(n => (
-                              <button key={n} onClick={() => { setRbQuery("כלל " + n); setRbOpen(o => ({ ...o, [n]: true })); goMode("rulebook"); window.scrollTo(0,0); }} style={{ padding:"2px 10px", borderRadius:14, border:`1px solid ${COLORS.rulebook}`, background:"transparent", color:COLORS.rulebook, fontSize:12, fontWeight:700, cursor:"pointer" }}>כלל {n}</button>
+                              <button key={n} onClick={() => { setRbQuery(typeof n === "number" ? "כלל " + n : n); setRbOpen(o => ({ ...o, [n]: true })); goMode("rulebook"); window.scrollTo(0,0); }} style={{ padding:"2px 10px", borderRadius:14, border:`1px solid ${COLORS.rulebook}`, background:"transparent", color:COLORS.rulebook, fontSize:12, fontWeight:700, cursor:"pointer" }}>{typeof n === "number" ? "כלל " + n : n}</button>
                             ))}
                           </div>
                         )}
@@ -1119,6 +1142,45 @@ function App() {
             <input value={rbQuery} onChange={e => setRbQuery(e.target.value)}
               placeholder="שאל שאלה או חפש: 'רייז לפני התור', 'כלל 45'…"
               style={{ width:"100%", padding:"12px 16px", borderRadius:12, border:`1px solid ${COLORS.rulebook}80`, background:"rgba(255,255,255,0.9)", color:T.text, fontSize:14, outline:"none", boxSizing:"border-box", marginBottom:12, direction:"rtl", fontFamily:"inherit" }} />
+            {(() => {
+              const chip = (n) => (
+                <button key={n} onClick={() => { setRbQuery(typeof n === "number" ? "כלל " + n : n); setRbOpen(o => ({ ...o, [n]: true })); }} style={{ padding:"2px 10px", borderRadius:14, border:`1px solid ${COLORS.rulebook}`, background:"transparent", color:COLORS.rulebook, fontSize:12, fontWeight:700, cursor:"pointer" }}>{typeof n === "number" ? "כלל " + n : n}</button>
+              );
+              const card = (x, i, collapsible) => {
+                const open = !collapsible || qkOpen[i];
+                return (
+                  <div key={i} style={{ marginBottom:8, borderRadius:12, border:`2px solid ${COLORS.rulebook}`, background:"rgba(217,180,74,0.10)", overflow:"hidden" }}>
+                    <button onClick={() => collapsible && setQkOpen(o => ({ ...o, [i]: !o[i] }))} style={{ width:"100%", display:"flex", alignItems:"center", gap:8, padding:"10px 13px", background:"transparent", border:"none", cursor: collapsible ? "pointer" : "default", textAlign:"right", direction:"rtl" }}>
+                      <span style={{ fontSize:16 }}>⚡</span>
+                      <div style={{ flex:1, fontWeight:700, fontSize:14, color:T.text }}>{x.q}</div>
+                      {collapsible && <span style={{ color:COLORS.rulebook, fontSize:15 }}>{open ? "▲" : "▼"}</span>}
+                    </button>
+                    {open && (
+                      <div style={{ padding:"0 14px 12px", direction:"rtl", textAlign:"right" }}>
+                        <div style={{ fontSize:14, lineHeight:1.8, color:T.text, marginBottom:8 }}>{x.a}</div>
+                        <div style={{ display:"flex", gap:6, flexWrap:"wrap" }}>{x.r.map(chip)}</div>
+                      </div>
+                    )}
+                  </div>
+                );
+              };
+              if (q.length >= 3) {
+                const qk = searchQuick(q, 2);
+                return qk.length > 0 ? (
+                  <div style={{ marginBottom:12 }}>
+                    <div style={{ fontSize:12, fontWeight:700, color:COLORS.rulebook, marginBottom:6 }}>⚡ תשובה מהירה</div>
+                    {qk.map((x, i) => card(x, "r"+i, false))}
+                    <div style={{ fontSize:11, color:"#8a8070", marginBottom:4 }}>בספק קוראים לפלור. הכללים המלאים למטה.</div>
+                  </div>
+                ) : null;
+              }
+              return (
+                <div style={{ marginBottom:14 }}>
+                  <div style={{ fontSize:13, fontWeight:800, color:COLORS.rulebook, marginBottom:7 }}>⚡ מצבים נפוצים בשולחן</div>
+                  {TDA_QUICK.map((x, i) => card(x, i, true))}
+                </div>
+              );
+            })()}
             {window.__rulesMissing && (
               <div style={{ padding:"12px", marginBottom:10, borderRadius:10, background:"#fdecea", color:"#8a2a1a", fontSize:13, lineHeight:1.7 }}>⚠️ קובץ החוקים (tda-rules.js) לא נטען. יש להעלות אותו לאותה תיקייה כמו index.html.</div>
             )}
@@ -1136,7 +1198,7 @@ function App() {
                   <div style={S.badge(COLORS.rulebook)}>{r.n}</div>
                   <div style={{ flex:1 }}>
                     <div style={{ fontWeight:700, fontSize:14, color:COLORS.rulebook }}>{r.t}</div>
-                    <div style={{ fontSize:11, color:"#8a8070", marginTop:2, direction:"ltr", textAlign:"right" }}>Rule {r.n}: {r.en}</div>
+                    <div style={{ fontSize:11, color:"#8a8070", marginTop:2, direction:"ltr", textAlign:"right" }}>{typeof r.n === "number" ? "Rule " + r.n + ": " : ""}{r.en}</div>
                   </div>
                   <span style={{ color:COLORS.rulebook, fontSize:15 }}>{open ? "▲" : "▼"}</span>
                 </button>
