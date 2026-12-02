@@ -29,6 +29,17 @@ const _warn = console.warn;
 console.warn = (...args) => { if(args[0]&&args[0].includes('Babel')) return; _warn.apply(console, args); };
 </script>
 <script src="tda-rules.js"></script>
+<script>
+// הגנה: אם tda-rules.js לא נטען, האפליקציה עדיין עולה (בלי ספר החוקים) ומוצגת הודעה
+if (typeof TDA_DB === "undefined") { window.TDA_DB = []; window.TDA_DEALER = []; window.__rulesMissing = true; }
+// הצגת שגיאה במקום "טוען..." תקוע
+window.addEventListener("error", function(e){
+  var r = document.getElementById("root");
+  if (r && r.textContent.indexOf("טוען") !== -1 && r.children.length === 1) {
+    r.innerHTML = '<div style="padding:24px;direction:rtl;font-family:Arial;color:#8a2a1a;line-height:1.7">⚠️ שגיאה בטעינת האפליקציה:<br><b style="direction:ltr;display:block;text-align:left">' + String(e.message||"") + '</b><br>נסו לרענן, ואם זה נמשך שלחו צילום מסך.</div>';
+  }
+});
+</script>
 <script type="text/babel" data-presets="react">
 const { useState, useRef } = React;
 
@@ -897,7 +908,7 @@ function App() {
     <div style={S.wrap}>
       <div style={S.header}>
         <div style={{ fontSize:9, letterSpacing:4, color:"#c8a96e", marginBottom:2, fontWeight:600 }}>POKER TDA • 2026</div>
-        <div style={{ fontSize:18, fontWeight:800, color:"#fff", marginBottom:9 }}>🃏 חוקי טורניר פוקר</div>
+        <div style={{ fontSize:18, fontWeight:800, color: dark ? "#fff" : "#1c1814", marginBottom:9 }}>🃏 חוקי טורניר פוקר</div>
         {!(mode==="exam" && examStarted && !ceDone) && (
         <div style={{ display:"flex", gap:4, justifyContent:"center", flexWrap:"wrap", alignItems:"center" }}>
           <NavBtn m="home" ic="🏠" lb="בית" />
@@ -953,6 +964,11 @@ function App() {
         {mode==="learn" && !activeChapter && (
           <div>
             <div style={{ fontSize:16, fontWeight:800, color:"#c8a96e", marginBottom:13 }}>בחר פרק</div>
+            <button onClick={() => setActiveChapter("dealer")} style={S.card(COLORS.rulebook)}>
+              <span style={{ fontSize:22 }}>🃏</span>
+              <div style={{ flex:1 }}><div style={{ fontWeight:700, fontSize:14, color:COLORS.rulebook }}>מדריך לדילר</div><div style={{ fontSize:12, color:T.text2, marginTop:2 }}>מה שדילר חייב לדעת, לפי שלבי היד</div></div>
+              <span style={{ color:COLORS.rulebook }}>←</span>
+            </button>
             {chapters.map(ch => (
               <button key={ch.id} onClick={() => setActiveChapter(ch.id)} style={S.card(ch.color)}>
                 <span style={{ fontSize:22 }}>{ch.icon}</span>
@@ -962,7 +978,38 @@ function App() {
             ))}
           </div>
         )}
-        {mode==="learn" && activeChapter && !activeRule && (() => {
+        {mode==="learn" && activeChapter==="dealer" && (
+          <div>
+            <button onClick={() => setActiveChapter(null)} style={{ background:"transparent", border:"none", color:"#c8a96e", fontWeight:700, fontSize:13, cursor:"pointer", marginBottom:8, padding:0 }}>→ חזרה לפרקים</button>
+            <div style={{ fontSize:16, fontWeight:800, color:COLORS.rulebook, marginBottom:6 }}>🃏 מדריך לדילר</div>
+            {window.__rulesMissing && (
+              <div style={{ padding:"12px", marginBottom:10, borderRadius:10, background:"#fdecea", color:"#8a2a1a", fontSize:13, lineHeight:1.7 }}>⚠️ קובץ החוקים (tda-rules.js) לא נטען, ולכן המדריך ריק. יש להעלות אותו לאותה תיקייה כמו index.html.</div>
+            )}
+            
+              <div>
+                <div style={{ fontSize:12, color:T.text2, marginBottom:12, lineHeight:1.6 }}>מה שדילר צריך לדעת, לפי שלבי היד. המספרים הם מספרי הכללים הרשמיים של TDA, ולחיצה על מספר פותחת את הכלל המלא.</div>
+                {TDA_DEALER.map((sec, si) => (
+                  <div key={si} style={{ marginBottom:16 }}>
+                    <div style={{ fontWeight:800, fontSize:14, color:COLORS.rulebook, marginBottom:7 }}>{sec.h}</div>
+                    {sec.items.map((it, ii) => (
+                      <div key={ii} style={{ padding:"10px 12px", marginBottom:6, borderRadius:10, border:`1px solid ${COLORS.rulebook}40`, background:T.bgCard, fontSize:13, lineHeight:1.75, textAlign:"right", direction:"rtl" }}>
+                        <div>{it.t}</div>
+                        {it.r.length > 0 && (
+                          <div style={{ marginTop:6, display:"flex", gap:6, flexWrap:"wrap" }}>
+                            {it.r.map(n => (
+                              <button key={n} onClick={() => { setRbQuery("כלל " + n); setRbOpen(o => ({ ...o, [n]: true })); goMode("rulebook"); window.scrollTo(0,0); }} style={{ padding:"2px 10px", borderRadius:14, border:`1px solid ${COLORS.rulebook}`, background:"transparent", color:COLORS.rulebook, fontSize:12, fontWeight:700, cursor:"pointer" }}>כלל {n}</button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            
+          </div>
+        )}
+        {mode==="learn" && activeChapter && activeChapter!=="dealer" && !activeRule && (() => {
           const ch = chapters.find(c=>c.id===activeChapter);
           return (
             <div>
@@ -978,7 +1025,7 @@ function App() {
             </div>
           );
         })()}
-        {mode==="learn" && activeChapter && activeRule && (() => {
+        {mode==="learn" && activeChapter && activeChapter!=="dealer" && activeRule && (() => {
           const ch = chapters.find(c=>c.id===activeChapter);
           const r = ch.rules.find(x=>x.number===activeRule);
           const ri = ch.rules.indexOf(r);
@@ -1072,6 +1119,9 @@ function App() {
             <input value={rbQuery} onChange={e => setRbQuery(e.target.value)}
               placeholder="שאל שאלה או חפש: 'רייז לפני התור', 'כלל 45'…"
               style={{ width:"100%", padding:"12px 16px", borderRadius:12, border:`1px solid ${COLORS.rulebook}80`, background:"rgba(255,255,255,0.9)", color:T.text, fontSize:14, outline:"none", boxSizing:"border-box", marginBottom:12, direction:"rtl", fontFamily:"inherit" }} />
+            {window.__rulesMissing && (
+              <div style={{ padding:"12px", marginBottom:10, borderRadius:10, background:"#fdecea", color:"#8a2a1a", fontSize:13, lineHeight:1.7 }}>⚠️ קובץ החוקים (tda-rules.js) לא נטען. יש להעלות אותו לאותה תיקייה כמו index.html.</div>
+            )}
             {q.length >= 2 && hits.length === 0 && (
               <div style={{ textAlign:"center", color:T.text2, fontSize:14, padding:"24px 0" }}>לא נמצא כלל מתאים. נסו מילים אחרות, או שאלו את ה-AI.</div>
             )}
