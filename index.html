@@ -540,7 +540,7 @@ function searchQuick(q, limit = 2) {
   return scored.filter(x => x.score >= scored[0].score * 0.85).slice(0, limit);
 }
 
-const COLORS = { home:"#c8a96e", learn:"#7eb8a4", addendum:"#5b9bd5", practice:"#8b7cb8", exam:"#e07b6a", search:"#5fc4b8", scenario:"#e0a050", rulebook:"#d9b44a" };
+const COLORS = { home:"#c8a96e", learn:"#7eb8a4", addendum:"#5b9bd5", practice:"#8b7cb8", exam:"#e07b6a", search:"#5fc4b8", scenario:"#e0a050", rulebook:"#d9b44a", settings:"#8a8070", hub:"#c8a96e" };
 
 // flatten all rules for search
 const allRules = chapters.flatMap(ch => ch.rules.map(r => ({ ...r, chapterTitle: ch.title, chapterColor: ch.color, chapterId: ch.id })));
@@ -922,9 +922,19 @@ function App() {
     },
   };
 
-  const NavBtn = ({m,ic,lb}) => (
-    <button onClick={() => goMode(m)} style={{ padding:"5px 11px", borderRadius:20, border:mode===m?"none":"1px solid rgba(180,150,90,0.3)", background:mode===m?COLORS[m]:"transparent", color:mode===m?"#fff":COLORS[m]||"#7a6020", fontWeight:700, fontSize:11, cursor:"pointer" }}>
+  const LEARN_MODES = ["learn","rulebook","addendum","practice","exam"];
+  const NavBtn = ({m,ic,lb,active,col,onClick}) => {
+    const on = active !== undefined ? active : mode===m;
+    const c = col || COLORS[m] || "#7a6020";
+    return (
+    <button onClick={onClick || (() => goMode(m))} style={{ padding:"6px 13px", borderRadius:20, border:on?"none":"1px solid rgba(180,150,90,0.3)", background:on?c:"transparent", color:on?"#fff":c, fontWeight:700, fontSize:12, cursor:"pointer" }}>
       {ic} {lb}
+    </button>
+    );
+  };
+  const SubTab = ({m,ic,lb}) => (
+    <button onClick={() => { goMode(m); if (m==="practice") resetPQ(); if (m==="exam") resetCE(); }} style={{ flex:1, minWidth:0, padding:"7px 2px", borderRadius:12, border:mode===m?"none":`1px solid ${COLORS[m]||"#c8a96e"}55`, background:mode===m?(COLORS[m]||"#c8a96e"):"transparent", color:mode===m?"#fff":(COLORS[m]||"#c8a96e"), fontWeight:700, fontSize:11, cursor:"pointer", display:"flex", flexDirection:"column", alignItems:"center", gap:2 }}>
+      <span style={{ fontSize:16, lineHeight:1 }}>{ic}</span>{lb}
     </button>
   );
 
@@ -936,22 +946,39 @@ function App() {
         {!(mode==="exam" && examStarted && !ceDone) && (
         <div style={{ display:"flex", gap:4, justifyContent:"center", flexWrap:"wrap", alignItems:"center" }}>
           <NavBtn m="home" ic="🏠" lb="בית" />
-          <NavBtn m="learn" ic="📖" lb="לימוד" />
-          <NavBtn m="addendum" ic="🖼️" lb="נספח" />
-          <NavBtn m="rulebook" ic="📚" lb="ספר חוקים" />
-          <NavBtn m="search" ic="🔍" lb="חיפוש" />
-          <NavBtn m="practice" ic="🎯" lb="תרגול" />
-          <NavBtn m="exam" ic="🏆" lb="הסמכה" />
+          <NavBtn ic="🎓" lb="מרכז למידה" col={COLORS.hub} active={LEARN_MODES.includes(mode)} onClick={() => goMode("learn")} />
           <NavBtn m="scenario" ic="🤖" lb="שאל AI" />
-          <NavBtn m="edit" ic="✏️" lb="עריכה" />
-          <button onClick={() => setDark(d => !d)} style={{ padding:"5px 10px", borderRadius:20, border:`1px solid ${dark?"rgba(200,169,110,0.3)":"rgba(0,0,0,0.15)"}`, background:dark?"rgba(255,255,255,0.08)":"rgba(0,0,0,0.06)", color:dark?"#c8a96e":"#7a6020", fontWeight:700, fontSize:13, cursor:"pointer", marginRight:2 }}>
-            {dark ? "☀️" : "🌙"}
-          </button>
+          <NavBtn ic="⚙️" lb="הגדרות" col={COLORS.settings} active={mode==="settings" || mode==="edit"} onClick={() => goMode("settings")} />
         </div>
         )}
       </div>
 
       <div style={S.inner}>
+
+        {LEARN_MODES.includes(mode) && !(mode==="exam" && examStarted && !ceDone) && (
+          <div style={{ display:"flex", gap:5, paddingBottom:10, marginBottom:6 }}>
+            <SubTab m="learn" ic="📖" lb="פרקים" />
+            <SubTab m="rulebook" ic="📚" lb="חוקים" />
+            <SubTab m="addendum" ic="🖼️" lb="נספח" />
+            <SubTab m="practice" ic="🎯" lb="תרגול" />
+            <SubTab m="exam" ic="🏆" lb="הסמכה" />
+          </div>
+        )}
+
+        {mode==="settings" && (
+          <div>
+            <div style={{ fontSize:16, fontWeight:800, color:COLORS.settings, marginBottom:13 }}>⚙️ הגדרות</div>
+            <button onClick={() => setDark(d => !d)} style={{ ...S.card(COLORS.settings), justifyContent:"flex-start", marginBottom:8 }}>
+              <span style={{ fontSize:22 }}>{dark ? "☀️" : "🌙"}</span>
+              <div style={{ flex:1 }}><div style={{ fontWeight:700, fontSize:14, color:T.text }}>{dark ? "מעבר למצב יום" : "מעבר למצב לילה"}</div><div style={{ fontSize:12, color:T.text2, marginTop:2 }}>החלפת ערכת הצבעים של האפליקציה</div></div>
+            </button>
+            <button onClick={() => goMode("edit")} style={{ ...S.card(COLORS.settings), justifyContent:"flex-start" }}>
+              <span style={{ fontSize:22 }}>✏️</span>
+              <div style={{ flex:1 }}><div style={{ fontWeight:700, fontSize:14, color:T.text }}>עריכת שאלות מבחן</div><div style={{ fontSize:12, color:T.text2, marginTop:2 }}>למנהל: עריכת מאגר שאלות ההסמכה</div></div>
+              <span style={{ color:COLORS.settings, fontSize:15 }}>←</span>
+            </button>
+          </div>
+        )}
 
         {/* HOME */}
         {mode==="home" && (
@@ -965,7 +992,6 @@ function App() {
               ["📖","לימוד חוקים","6 פרקים, 25+ כללים בעברית","learn"],
               ["🖼️","נספח דוגמאות","8 מצבים אמיתיים עם פתרונות","addendum"],
               ["📚","ספר החוקים המלא","כל 74 הכללים של TDA 2026 + שאל שאלה וקבל את הכלל המתאים (ללא AI)","rulebook"],
-              ["🔍","חיפוש","חפש כל כלל לפי מילת מפתח","search"],
               ["🎯","תרגול","15 שאלות על הכללים החשובים","practice"],
               ["🏆","מבחן הסמכה","40 שאלות – נדרש 90% כמו TDA האמיתי","exam"],
               ["🤖","שאל AI","הזן תרחיש וקבל פסיקה לפי TDA","scenario"],
