@@ -1037,10 +1037,11 @@ function App() {
             )}
             
               <div>
-                <div style={{ fontSize:12, color:T.text2, marginBottom:12, lineHeight:1.6 }}>מה שדילר צריך לדעת, לפי שלבי היד. המספרים הם מספרי הכללים הרשמיים של TDA, ולחיצה על מספר פותחת את הכלל המלא.</div>
+                <div style={{ fontSize:12, color:T.text2, marginBottom:12, lineHeight:1.6 }}>מה שדילר צריך לדעת, מהבסיס ועד המתקדם. מומלץ ללמוד לפי הסדר. המספרים הם מספרי הכללים הרשמיים של TDA, ולחיצה על מספר פותחת את הכלל המלא.</div>
                 {TDA_DEALER.map((sec, si) => (
                   <div key={si} style={{ marginBottom:16 }}>
-                    <div style={{ fontWeight:800, fontSize:14, color:COLORS.rulebook, marginBottom:7 }}>{sec.h}</div>
+                    <div style={{ fontWeight:800, fontSize:14, color:COLORS.rulebook, marginBottom:4 }}>{sec.h}</div>
+                    {sec.d && <div style={{ fontSize:12, color:T.text2, marginBottom:7, lineHeight:1.6 }}>{sec.d}</div>}
                     {sec.items.map((it, ii) => (
                       <div key={ii} style={{ padding:"10px 12px", marginBottom:6, borderRadius:10, border:`1px solid ${COLORS.rulebook}40`, background:T.bgCard, fontSize:13, lineHeight:1.75, textAlign:"right", direction:"rtl" }}>
                         <div>{it.t}</div>
