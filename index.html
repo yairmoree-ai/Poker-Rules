@@ -29,9 +29,11 @@ const _warn = console.warn;
 console.warn = (...args) => { if(args[0]&&args[0].includes('Babel')) return; _warn.apply(console, args); };
 </script>
 <script src="tda-rules.js"></script>
+<script src="tda-course.js"></script>
 <script>
 // הגנה: אם tda-rules.js לא נטען, האפליקציה עדיין עולה (בלי ספר החוקים) ומוצגת הודעה
 if (typeof TDA_DB === "undefined") { window.TDA_DB = []; window.TDA_DEALER = []; window.TDA_QUICK = []; window.__rulesMissing = true; }
+if (typeof TDA_COURSE === "undefined") { window.TDA_COURSE = null; window.TDA_SCENES = {}; window.__courseMissing = true; }
 // הצגת שגיאה במקום "טוען..." תקוע
 window.addEventListener("error", function(e){
   var r = document.getElementById("root");
@@ -41,7 +43,7 @@ window.addEventListener("error", function(e){
 });
 </script>
 <script type="text/babel" data-presets="react">
-const { useState, useRef } = React;
+const { useState, useRef, useEffect } = React;
 
 const chapters = [
   {
@@ -540,7 +542,7 @@ function searchQuick(q, limit = 2) {
   return scored.filter(x => x.score >= scored[0].score * 0.85).slice(0, limit);
 }
 
-const COLORS = { home:"#c8a96e", learn:"#7eb8a4", addendum:"#5b9bd5", practice:"#8b7cb8", exam:"#e07b6a", search:"#5fc4b8", scenario:"#e0a050", rulebook:"#d9b44a", settings:"#8a8070", hub:"#c8a96e" };
+const COLORS = { home:"#c8a96e", learn:"#7eb8a4", addendum:"#5b9bd5", practice:"#8b7cb8", exam:"#e07b6a", search:"#5fc4b8", scenario:"#e0a050", rulebook:"#d9b44a", settings:"#8a8070", hub:"#c8a96e", course:"#c0699a" };
 
 // flatten all rules for search
 const allRules = chapters.flatMap(ch => ch.rules.map(r => ({ ...r, chapterTitle: ch.title, chapterColor: ch.color, chapterId: ch.id })));
@@ -561,6 +563,318 @@ const TDA_SYSTEM_PROMPT = `אתה מומחה לחוקי TDA (Tournament Director
 4. אם יש נקודות נוספות רלוונטיות
 
 אל תמציא חוקים שאינם קיימים. אם אינך בטוח, אמור זאת.`;
+
+// ══════════ קורס דילר: אנימציות ותצוגת שיעורים ══════════
+const SEAT_POS = [[27,74],[10,46],[27,18],[73,18],[90,46],[73,74]];
+const TBL_CENTER = [50,46];
+const DECK_POS = [50,84];
+const BET_POS = [[38,60],[27,52],[40,27],[60,27],[73,52],[60,60]];
+const toward = (p, f) => [p[0] + (TBL_CENTER[0]-p[0])*f, p[1] + (TBL_CENTER[1]-p[1])*f];
+const CHIP_COL = { 100:"#c0392b", 200:"#2e8b57", 500:"#2c6fbb", 1000:"#2b2b2b" };
+const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+
+function sceneState(scene, i) {
+  const st = { hole:[0,0,0,0,0,0], up:[], board:{placed:0, up:0}, burn:0, loc:{}, folded:[], labels:{}, floor:false, hl:[], bubbles:[], cap:"" };
+  for (let k = 0; k <= i && k < scene.frames.length; k++) {
+    const f = scene.frames[k];
+    if (f.hole) st.hole = f.hole;
+    if (f.up) st.up = f.up;
+    if (f.board) st.board = f.board;
+    if (f.burn !== undefined) st.burn = f.burn;
+    if (f.loc) st.loc = { ...st.loc, ...f.loc };
+    if (f.folded) st.folded = f.folded;
+    if (f.labels) st.labels = { ...st.labels, ...f.labels };
+    if (f.floor !== undefined) st.floor = f.floor;
+    st.hl = f.hl || [];
+    st.bubbles = f.bubbles || [];
+    st.cap = f.cap || "";
+  }
+  return st;
+}
+
+function CardSprite({ x, y, up, face, delay, w, rot, show }) {
+  const red = face && /[♥♦]/.test(face);
+  const rank = face ? face.slice(0, -1) : "";
+  const suit = face ? face.slice(-1) : "";
+  return (
+    <div style={{ position:"absolute", left:x+"%", top:y+"%", width:w+"%", aspectRatio:"5/7", transform:`translate(-50%,-50%) rotate(${rot||0}deg)`, transition:`left .6s ease ${delay}s, top .6s ease ${delay}s, opacity .35s ease ${delay}s`, opacity:show?1:0, perspective:400, zIndex:3 }}>
+      <div style={{ position:"absolute", inset:0, transformStyle:"preserve-3d", transition:`transform .55s ease ${delay}s`, transform: up ? "rotateY(180deg)" : "none" }}>
+        <div style={{ position:"absolute", inset:0, backfaceVisibility:"hidden", WebkitBackfaceVisibility:"hidden", borderRadius:3, background:"repeating-linear-gradient(45deg,#2b4a8f,#2b4a8f 3px,#3a5fb0 3px,#3a5fb0 6px)", border:"1.5px solid #fff", boxSizing:"border-box" }} />
+        <div style={{ position:"absolute", inset:0, backfaceVisibility:"hidden", WebkitBackfaceVisibility:"hidden", transform:"rotateY(180deg)", borderRadius:3, background:"#fff", border:"1px solid #bbb", boxSizing:"border-box", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", color: red ? "#c0392b" : "#1a1a1a", fontWeight:800, lineHeight:1, direction:"ltr", fontSize:"clamp(8px,2.6vw,13px)" }}>
+          <span>{rank}</span><span style={{ fontSize:"1.15em" }}>{suit}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TableStage({ scene, i }) {
+  const st = sceneState(scene, i);
+  const prev = i > 0 ? sceneState(scene, i - 1) : st;
+  // סדר חלוקה לפי קלפים שחולקו זה עתה
+  const newly = [];
+  for (let s = 0; s < 6; s++) for (let k = 0; k < 2; k++) if (st.hole[s] > k && !(prev.hole[s] > k)) newly.push(k * 6 + s);
+  newly.sort((a, b) => a - b);
+  const delayOf = (s, k) => { const idx = newly.indexOf(k * 6 + s); return idx < 0 ? 0 : idx * 0.22; };
+
+  const cards = [];
+  for (let s = 0; s < 6; s++) for (let k = 0; k < 2; k++) {
+    const dealtNow = st.hole[s] > k;
+    const wasDealt = prev.hole[s] > k;
+    const base = toward(SEAT_POS[s], 0.24);
+    const pos = (dealtNow || wasDealt) ? [base[0] + (k ? 2.3 : -2.3), base[1]] : DECK_POS;
+    const up = st.up.includes(s);
+    const face = scene.holeCards && scene.holeCards[s] ? scene.holeCards[s][k] : null;
+    cards.push(<CardSprite key={`h${s}-${k}`} x={pos[0]} y={pos[1]} up={up} face={face} delay={dealtNow ? delayOf(s, k) : 0} w={7.5} rot={k ? 5 : -5} show={dealtNow} />);
+  }
+  const bc = scene.boardCards || [];
+  for (let b = 0; b < 5; b++) {
+    if (!bc[b]) continue;
+    const placed = st.board.placed > b;
+    const pos = placed ? [50 + (b - 2) * 10.5, 38] : DECK_POS;
+    cards.push(<CardSprite key={`b${b}`} x={pos[0]} y={pos[1]} up={st.board.up > b} face={bc[b]} delay={placed && !(prev.board.placed > b) ? (b < 3 ? b * 0.12 : 0) : 0} w={9} show={placed} />);
+  }
+  for (let b = 0; b < 3; b++) {
+    const on = st.burn > b;
+    const pos = on ? [50 + b * 1.2, 71 - b * 1.2] : DECK_POS;
+    cards.push(<CardSprite key={`x${b}`} x={pos[0]} y={pos[1]} up={false} face={null} delay={0} w={6} rot={b * 7} show={on} />);
+  }
+
+  // צ'יפים
+  const groups = {};
+  const chipEls = scene.chips.map(c => {
+    const loc = st.loc[c.id] || c.at;
+    groups[loc] = groups[loc] || [];
+    const idx = groups[loc].length; groups[loc].push(c);
+    let p = DECK_POS, show = true;
+    if (loc === "hide") { show = false; }
+    else if (loc === "pot") p = [43 + idx * 2.4, 54 - (idx % 2) * 1.2];
+    else if (loc.startsWith("bet:")) { const b = BET_POS[+loc.slice(4)]; p = [b[0] + idx * 2.4, b[1] - (idx % 2) * 1.2]; }
+    else if (loc.startsWith("give:")) { const b = BET_POS[+loc.slice(5)]; p = [b[0] + idx * 2.4, b[1] + 6]; }
+    return (
+      <div key={c.id} style={{ position:"absolute", left:p[0]+"%", top:p[1]+"%", width:"5.6%", aspectRatio:"1/1", borderRadius:"50%", background:CHIP_COL[c.v] || "#555", border:"2px dashed rgba(255,255,255,.85)", boxSizing:"border-box", transform:"translate(-50%,-50%)", transition:"left .7s ease, top .7s ease, opacity .4s", opacity:show?1:0, zIndex:2, display:"flex", alignItems:"center", justifyContent:"center", color:"#fff", fontWeight:800, fontSize:"clamp(6px,1.9vw,9px)", boxShadow:"0 1px 2px rgba(0,0,0,.5)" }}>{c.v}</div>
+    );
+  });
+  const potSum = scene.chips.reduce((a, c) => ((st.loc[c.id] || c.at) === "pot" ? a + c.v : a), 0);
+
+  const seats = SEAT_POS.map((p, s) => {
+    const hl = st.hl.includes(s), folded = st.folded.includes(s);
+    return (
+      <div key={s} style={{ position:"absolute", left:p[0]+"%", top:p[1]+"%", width:"12.5%", aspectRatio:"1/1", transform:"translate(-50%,-50%)", borderRadius:"50%", background: folded ? "#4a4a4a" : "#f4efe6", color: folded ? "#999" : "#3a2a10", border: hl ? "3px solid #ffd54a" : "2px solid #8a6a30", boxShadow: hl ? "0 0 10px #ffd54a" : "none", display:"flex", alignItems:"center", justifyContent:"center", fontWeight:800, fontSize:"clamp(11px,3.4vw,15px)", transition:"box-shadow .3s, border .3s, background .3s", zIndex:4 }}>
+        {s + 1}
+        {st.labels[s] && <span style={{ position:"absolute", bottom:"-9px", background:"#8a6a30", color:"#fff", fontSize:9, borderRadius:6, padding:"0 4px", lineHeight:"13px" }}>{st.labels[s]}</span>}
+      </div>
+    );
+  });
+
+  let btnEl = null;
+  if (scene.btn !== undefined) {
+    const sp = SEAT_POS[scene.btn];
+    const dx = sp[0] - TBL_CENTER[0], dy = sp[1] - TBL_CENTER[1], len = Math.hypot(dx, dy) || 1;
+    btnEl = <div style={{ position:"absolute", left:(sp[0] + dx / len * 9) + "%", top:(sp[1] + dy / len * 9) + "%", width:"6%", aspectRatio:"1/1", transform:"translate(-50%,-50%)", borderRadius:"50%", background:"#fff", color:"#222", border:"2px solid #c8a96e", fontWeight:900, fontSize:"clamp(9px,2.8vw,12px)", display:"flex", alignItems:"center", justifyContent:"center", zIndex:4 }}>D</div>;
+  }
+
+  const bubbleEls = st.bubbles.map((b, k) => {
+    let x, y;
+    if (b.at === "d") { x = 50; y = 83; }
+    else if (b.at === "floor") { x = 70; y = 84; }
+    else { const p = SEAT_POS[b.at]; x = p[0]; y = p[1] > 50 ? p[1] - 13 : p[1] + 11; }
+    return <div key={i + "-" + k} style={{ position:"absolute", left:clamp(x, 26, 74) + "%", top:y + "%", transform:"translate(-50%,-50%)", maxWidth:"46%", background:"#fff", color:"#222", border:"1.5px solid #8a6a30", borderRadius:10, padding:"4px 8px", fontSize:"clamp(10px,3vw,12px)", fontWeight:700, textAlign:"center", lineHeight:1.3, zIndex:8, direction:"rtl", boxShadow:"0 2px 6px rgba(0,0,0,.3)" }}>{b.text}</div>;
+  });
+
+  return (
+    <div style={{ position:"relative", width:"100%", paddingTop:"84%", background:"#173a2b", borderRadius:14, overflow:"hidden", direction:"ltr" }}>
+      <div style={{ position:"absolute", inset:0 }}>
+        <div style={{ position:"absolute", left:"4%", top:"4%", width:"92%", height:"82%", borderRadius:"50%", background:"radial-gradient(ellipse at center,#2a8a5c 0%,#1f6b4a 70%,#18563b 100%)", border:"7px solid #5a3a1a", boxSizing:"border-box" }} />
+        {seats}{btnEl}
+        {potSum > 0 && <div style={{ position:"absolute", left:"50%", top:"63%", transform:"translate(-50%,-50%)", fontSize:"clamp(10px,3vw,12px)", color:"#ffe9a8", fontWeight:800, zIndex:5, whiteSpace:"nowrap" }}>קופה: {potSum.toLocaleString()}</div>}
+        {chipEls}{cards}
+        <div style={{ position:"absolute", left:"50%", top:"93%", transform:"translate(-50%,-50%)", color:"#f4efe6", fontSize:"clamp(10px,3vw,12px)", fontWeight:700, zIndex:5, whiteSpace:"nowrap" }}>🎩 דילר</div>
+        <div style={{ position:"absolute", left:"88%", top:"90%", transform:"translate(-50%,-50%)", color:"#f4efe6", fontSize:"clamp(10px,3vw,12px)", fontWeight:700, zIndex:5, whiteSpace:"nowrap", opacity:st.floor ? 1 : 0, transition:"opacity .5s" }}>👔 פלור</div>
+        {bubbleEls}
+      </div>
+    </div>
+  );
+}
+
+function ShuffleStage({ scene, i }) {
+  const s = scene.frames[i].s;
+  const N = 14;
+  const cards = [];
+  for (let c = 0; c < N; c++) {
+    let x = 50, y = 54 - c * 0.7, rot = 0, z = c + 1;
+    if (s === "wash") { x = 50 + ((c * 53) % 38) - 19; y = 48 + ((c * 37) % 24) - 12; rot = ((c * 71) % 100) - 50; }
+    else if (s === "split") { if (c < 7) { x = 30; y = 54 - c * 0.7; } else { x = 70; y = 54 - (c - 7) * 0.7; } }
+    else if (s === "riffle") { x = 50 + (c % 2 ? 1.3 : -1.3); y = 54 - c * 0.7; }
+    else if (s === "cut1") { if (c < 7) { x = 50; y = 58 - c * 0.7; } else { x = 33; y = 40 - (c - 7) * 0.7; } }
+    else if (s === "cut2") { const o = (c + 7) % 14; x = 50; y = 54 - o * 0.7; }
+    cards.push(<div key={c} style={{ position:"absolute", left:x+"%", top:y+"%", width:"15%", aspectRatio:"5/7", transform:`translate(-50%,-50%) rotate(${rot}deg)`, transition:"left .7s ease, top .7s ease, transform .7s ease", borderRadius:4, background:"repeating-linear-gradient(45deg,#2b4a8f,#2b4a8f 3px,#3a5fb0 3px,#3a5fb0 6px)", border:"1.5px solid #fff", boxSizing:"border-box", zIndex:z }} />);
+  }
+  let cx = 85, cy = 62, cz = 30;
+  if (s === "cut1") { cx = 50; cy = 58 - 7 * 0.7 - 1; cz = 20; }
+  else if (s === "cut2") { cx = 50; cy = 54 - 14 * 0.7 - 1; cz = 30; }
+  else if (s === "final") { cx = 50; cy = 54 + 1.6; cz = 0; }
+  const cut = <div key="cut" style={{ position:"absolute", left:cx+"%", top:cy+"%", width:"15%", aspectRatio:"5/7", transform:"translate(-50%,-50%)", transition:"left .7s ease, top .7s ease", borderRadius:4, background:"#f2d34a", border:"1.5px solid #a58a10", boxSizing:"border-box", zIndex:cz, fontSize:9, color:"#7a6208", display:"flex", alignItems:"center", justifyContent:"center", fontWeight:800 }}>CUT</div>;
+  return (
+    <div style={{ position:"relative", width:"100%", paddingTop:"62%", background:"#173a2b", borderRadius:14, overflow:"hidden" }}>
+      <div style={{ position:"absolute", inset:0 }}>
+        <div style={{ position:"absolute", left:"3%", top:"6%", width:"94%", height:"88%", borderRadius:"46%", background:"radial-gradient(ellipse at center,#2a8a5c 0%,#1f6b4a 70%,#18563b 100%)", border:"7px solid #5a3a1a", boxSizing:"border-box" }} />
+        {cards}{cut}
+      </div>
+    </div>
+  );
+}
+
+function AnimPlayer({ scene, T }) {
+  const last = scene.frames.length - 1;
+  const [i, setI] = useState(0);
+  const [playing, setPlaying] = useState(true);
+  useEffect(() => {
+    if (!playing) return;
+    if (i >= last) { setPlaying(false); return; }
+    const cap = scene.frames[i].cap || "";
+    const t = setTimeout(() => setI(x => Math.min(x + 1, last)), 1900 + cap.length * 28);
+    return () => clearTimeout(t);
+  }, [playing, i]);
+  const cap = scene.frames[i].cap;
+  const btn = { padding:"7px 0", borderRadius:10, border:`1px solid ${T.borderAccent}`, background:T.bgCard2, color:T.text, fontWeight:700, fontSize:15, cursor:"pointer", flex:1 };
+  return (
+    <div style={{ margin:"12px 0 16px", borderRadius:16, background:T.bgCard, border:`1px solid ${T.borderAccent}`, padding:10, boxShadow:T.shadow }}>
+      <div style={{ fontSize:11, color:T.text2, marginBottom:6, textAlign:"right" }}>🎬 דוגמה מונפשת</div>
+      {scene.type === "shuffle" ? <ShuffleStage scene={scene} i={i} /> : <TableStage scene={scene} i={i} />}
+      <div style={{ minHeight:58, padding:"10px 4px 4px", fontSize:14, lineHeight:1.65, color:T.text, textAlign:"right", direction:"rtl" }}>{cap}</div>
+      <div style={{ display:"flex", gap:4, justifyContent:"center", marginBottom:8 }}>
+        {scene.frames.map((_, k) => <span key={k} onClick={() => { setPlaying(false); setI(k); }} style={{ width:k === i ? 16 : 7, height:7, borderRadius:4, background:k <= i ? "#c8a96e" : T.border, transition:"all .3s", cursor:"pointer" }} />)}
+      </div>
+      <div style={{ display:"flex", gap:6, direction:"ltr" }}>
+        <button style={btn} onClick={() => { setPlaying(false); setI(x => Math.max(0, x - 1)); }}>⏮</button>
+        <button style={{ ...btn, flex:2, background:"#c8a96e", color:"#fff", border:"none" }} onClick={() => { if (playing) setPlaying(false); else { if (i >= last) setI(0); setPlaying(true); } }}>{playing ? "⏸ עצור" : (i >= last ? "↻ שוב" : "▶ נגן")}</button>
+        <button style={btn} onClick={() => { setPlaying(false); setI(x => Math.min(last, x + 1)); }}>⏭</button>
+      </div>
+    </div>
+  );
+}
+
+function CourseBlock({ b, T, openRule }) {
+  if (b.k === "p") return <p style={{ fontSize:14, lineHeight:1.85, color:T.text, margin:"0 0 12px" }}>{b.t}</p>;
+  if (b.k === "h") return <div style={{ fontSize:15, fontWeight:800, color:"#c8a96e", margin:"16px 0 8px" }}>{b.t}</div>;
+  if (b.k === "list") return <ul style={{ margin:"0 0 12px", paddingRight:20, paddingLeft:0 }}>{b.items.map((t, i) => <li key={i} style={{ fontSize:14, lineHeight:1.8, color:T.text, marginBottom:4 }}>{t}</li>)}</ul>;
+  if (b.k === "scene") return TDA_SCENES[b.id] ? <AnimPlayer scene={TDA_SCENES[b.id]} T={T} /> : null;
+  const kinds = {
+    std:  { ic:"📋", lb:"נוהל מקובל", col:"#d9a441" },
+    rule: { ic:"📜", lb:"כלל TDA", col:"#4fa07a" },
+    tip:  { ic:"💡", lb:"טיפ", col:"#5b9bd5" },
+    warn: { ic:"⚠️", lb:"שים לב", col:"#e07b6a" },
+  }[b.k];
+  if (!kinds) return null;
+  return (
+    <div style={{ borderRadius:12, border:`1px solid ${kinds.col}55`, borderRight:`4px solid ${kinds.col}`, background:T.bgCard, padding:"9px 12px", marginBottom:9, textAlign:"right" }}>
+      <div style={{ fontSize:11, fontWeight:800, color:kinds.col, marginBottom:3 }}>{kinds.ic} {kinds.lb}</div>
+      <div style={{ fontSize:13.5, lineHeight:1.75, color:T.text }}>{b.t}</div>
+      {b.k === "rule" && b.r && (
+        <div style={{ marginTop:6, display:"flex", gap:6, flexWrap:"wrap" }}>
+          {b.r.map(n => <button key={n} onClick={() => openRule(n)} style={{ padding:"2px 10px", borderRadius:14, border:`1px solid ${kinds.col}`, background:"transparent", color:kinds.col, fontSize:12, fontWeight:700, cursor:"pointer" }}>{typeof n === "number" ? "כלל " + n : n}</button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LessonCheck({ qs, T, lessonId }) {
+  const [sel, setSel] = useState({});
+  useEffect(() => setSel({}), [lessonId]);
+  return (
+    <div style={{ marginTop:14 }}>
+      <div style={{ fontSize:15, fontWeight:800, color:"#c8a96e", marginBottom:8 }}>🧠 בדוק את עצמך</div>
+      {qs.map((q, qi) => {
+        const ch = sel[qi];
+        return (
+          <div key={qi} style={{ background:T.bgCard, border:`1px solid ${T.borderAccent}`, borderRadius:12, padding:"11px 12px", marginBottom:9 }}>
+            <div style={{ fontSize:14, fontWeight:700, color:T.text, marginBottom:8, lineHeight:1.6 }}>{q.q}</div>
+            {q.o.map((o, oi) => {
+              let state = "";
+              if (ch !== undefined) state = oi === q.a ? "correct" : (oi === ch ? "wrong" : "");
+              return <button key={oi} disabled={ch !== undefined} onClick={() => setSel(s => ({ ...s, [qi]: oi }))} style={{ display:"block", width:"100%", textAlign:"right", marginBottom:6, padding:"9px 12px", borderRadius:10, fontSize:13.5, cursor:ch === undefined ? "pointer" : "default", color:state === "correct" ? T.correctText : state === "wrong" ? T.wrongText : T.optText, background:state === "correct" ? T.correctBg : state === "wrong" ? T.wrongBg : T.optBg, border:`1px solid ${state === "correct" ? T.correctBorder : state === "wrong" ? T.wrongBorder : T.optBorder}`, fontWeight:state ? 700 : 400 }}>{o}</button>;
+            })}
+            {ch !== undefined && <div style={{ fontSize:12.5, lineHeight:1.7, color:T.text2, marginTop:4 }}>{ch === q.a ? "✅ נכון. " : "❌ לא בדיוק. "}{q.why}</div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function CourseView({ T, openRule }) {
+  const [active, setActive] = useState(null);
+  const [done, setDone] = useState(() => { try { return JSON.parse(localStorage.getItem("tdaCourse") || "{}"); } catch (e) { return {}; } });
+  const missing = typeof TDA_COURSE === "undefined" || window.__courseMissing;
+  if (missing) return <div style={{ padding:12, borderRadius:10, background:"#fdecea", color:"#8a2a1a", fontSize:13, lineHeight:1.7 }}>⚠️ קובץ הקורס (tda-course.js) לא נטען. יש להעלות אותו לאותה תיקייה כמו index.html.</div>;
+  const mods = TDA_COURSE.modules;
+  const all = mods.flatMap(m => m.lessons);
+  const mark = (id, v) => { const n = { ...done, [id]: v }; setDone(n); try { localStorage.setItem("tdaCourse", JSON.stringify(n)); } catch (e) {} };
+
+  if (active) {
+    const idx = all.findIndex(l => l.id === active);
+    const L = all[idx];
+    const next = all[idx + 1];
+    return (
+      <div>
+        <button onClick={() => { setActive(null); window.scrollTo(0, 0); }} style={{ background:"none", border:"none", color:"#c8a96e", fontWeight:700, fontSize:13, cursor:"pointer", padding:0, marginBottom:8 }}>→ חזרה לתוכן הקורס</button>
+        <div style={{ fontSize:11, color:T.text2 }}>שיעור {idx + 1} מתוך {all.length} · כ-{L.mins} דקות</div>
+        <div style={{ fontSize:19, fontWeight:800, color:T.text, margin:"2px 0 6px" }}>{L.icon} {L.title}</div>
+        <div style={{ fontSize:13, color:T.text2, marginBottom:10 }}>🎯 {L.goal}</div>
+        <div style={{ fontSize:11.5, color:T.text2, background:T.bgCard2, border:`1px solid ${T.border}`, borderRadius:10, padding:"7px 10px", marginBottom:12, lineHeight:1.7 }}>
+          📜 <b>כלל TDA</b> = כתוב בחוקים הרשמיים · 📋 <b>נוהל מקובל</b> = דרך עבודה נפוצה, שיכולה להשתנות בין קזינו לבית
+        </div>
+        {L.blocks.map((b, i) => <CourseBlock key={L.id + i} b={b} T={T} openRule={openRule} />)}
+        {L.mistakes && (
+          <div style={{ marginTop:14, borderRadius:12, background:T.wrongBg, border:`1px solid ${T.wrongBorder}`, padding:"10px 12px" }}>
+            <div style={{ fontSize:14, fontWeight:800, color:T.wrongText, marginBottom:5 }}>🚫 טעויות נפוצות</div>
+            <ul style={{ margin:0, paddingRight:18, paddingLeft:0 }}>{L.mistakes.map((m, i) => <li key={i} style={{ fontSize:13, lineHeight:1.75, color:T.text }}>{m}</li>)}</ul>
+          </div>
+        )}
+        <LessonCheck qs={L.check} T={T} lessonId={L.id} />
+        <button onClick={() => mark(L.id, !done[L.id])} style={{ width:"100%", marginTop:6, padding:"12px", borderRadius:12, border:"none", background:done[L.id] ? "#4fa07a" : "#c8a96e", color:"#fff", fontWeight:800, fontSize:14, cursor:"pointer" }}>{done[L.id] ? "✓ שיעור הושלם (לחץ לביטול)" : "סימון השיעור כהושלם"}</button>
+        {next && <button onClick={() => { mark(L.id, true); setActive(next.id); window.scrollTo(0, 0); }} style={{ width:"100%", marginTop:8, padding:"12px", borderRadius:12, border:`1px solid #c8a96e`, background:"transparent", color:"#c8a96e", fontWeight:800, fontSize:14, cursor:"pointer" }}>לשיעור הבא: {next.title} ←</button>}
+      </div>
+    );
+  }
+
+  const doneCount = all.filter(l => done[l.id]).length;
+  return (
+    <div>
+      <div style={{ fontSize:19, fontWeight:800, color:T.text, marginBottom:4 }}>🎬 קורס דילר</div>
+      <div style={{ fontSize:13, color:T.text2, lineHeight:1.7, marginBottom:10 }}>הסברים בשפה פשוטה ואנימציות. כל שיעור מסתיים בשאלות קצרות.</div>
+      <div style={{ background:T.bgCard, border:`1px solid ${T.borderAccent}`, borderRadius:12, padding:"10px 12px", marginBottom:14 }}>
+        <div style={{ fontSize:12, color:T.text2, marginBottom:6 }}>התקדמות: {doneCount} מתוך {all.length} שיעורים</div>
+        <div style={{ height:7, borderRadius:4, background:T.border, overflow:"hidden" }}><div style={{ width:(doneCount / all.length * 100) + "%", height:"100%", background:"#4fa07a", transition:"width .4s" }} /></div>
+      </div>
+      {mods.map(m => (
+        <div key={m.id} style={{ marginBottom:14 }}>
+          <div style={{ fontSize:15, fontWeight:800, color:"#c8a96e" }}>{m.title}</div>
+          <div style={{ fontSize:12, color:T.text2, marginBottom:8, lineHeight:1.6 }}>{m.desc}</div>
+          {m.lessons.map(l => {
+            const n = all.findIndex(x => x.id === l.id) + 1;
+            return (
+              <button key={l.id} onClick={() => { setActive(l.id); window.scrollTo(0, 0); }} style={{ ...{ width:"100%", display:"flex", alignItems:"center", gap:11, textAlign:"right", marginBottom:8, padding:"12px 13px", borderRadius:14, background:T.bgCard, border:`1px solid ${done[l.id] ? "#4fa07a66" : T.borderAccent}`, boxShadow:T.shadow, cursor:"pointer", color:T.text } }}>
+                <div style={{ minWidth:34, height:34, borderRadius:"50%", background:done[l.id] ? "#4fa07a" : "rgba(200,169,110,.2)", color:done[l.id] ? "#fff" : "#c8a96e", display:"flex", alignItems:"center", justifyContent:"center", fontWeight:800, fontSize:14 }}>{done[l.id] ? "✓" : n}</div>
+                <div style={{ flex:1 }}>
+                  <div style={{ fontWeight:700, fontSize:14 }}>{l.icon} {l.title}</div>
+                  <div style={{ fontSize:11.5, color:T.text2, marginTop:2 }}>כ-{l.mins} דקות</div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      ))}
+      <div style={{ marginTop:6, padding:"10px 12px", borderRadius:12, background:T.bgCard2, border:`1px dashed ${T.borderAccent}` }}>
+        <div style={{ fontSize:13, fontWeight:700, color:T.text2, marginBottom:4 }}>בהמשך</div>
+        {TDA_COURSE.upcoming.map((u, i) => <div key={i} style={{ fontSize:12.5, color:T.text2, lineHeight:1.8 }}>• {u}</div>)}
+      </div>
+    </div>
+  );
+}
+
 
 function App() {
   const [mode, setMode] = useState("home");
@@ -922,7 +1236,7 @@ function App() {
     },
   };
 
-  const LEARN_MODES = ["learn","rulebook","addendum","practice","exam"];
+  const LEARN_MODES = ["course","learn","rulebook","addendum","practice","exam"];
   const NavBtn = ({m,ic,lb,active,col,onClick}) => {
     const on = active !== undefined ? active : mode===m;
     const c = col || COLORS[m] || "#7a6020";
@@ -946,7 +1260,7 @@ function App() {
         {!(mode==="exam" && examStarted && !ceDone) && (
         <div style={{ display:"flex", gap:4, justifyContent:"center", flexWrap:"wrap", alignItems:"center" }}>
           <NavBtn m="home" ic="🏠" lb="בית" />
-          <NavBtn ic="🎓" lb="מרכז למידה" col={COLORS.hub} active={LEARN_MODES.includes(mode)} onClick={() => goMode("learn")} />
+          <NavBtn ic="🎓" lb="מרכז למידה" col={COLORS.hub} active={LEARN_MODES.includes(mode)} onClick={() => goMode("course")} />
           <NavBtn m="scenario" ic="🤖" lb="שאל AI" />
           <NavBtn ic="⚙️" lb="הגדרות" col={COLORS.settings} active={mode==="settings" || mode==="edit"} onClick={() => goMode("settings")} />
         </div>
@@ -957,12 +1271,17 @@ function App() {
 
         {LEARN_MODES.includes(mode) && !(mode==="exam" && examStarted && !ceDone) && (
           <div style={{ display:"flex", gap:5, paddingBottom:10, marginBottom:6 }}>
+            <SubTab m="course" ic="🎬" lb="קורס" />
             <SubTab m="learn" ic="📖" lb="פרקים" />
             <SubTab m="rulebook" ic="📚" lb="חוקים" />
             <SubTab m="addendum" ic="🖼️" lb="נספח" />
             <SubTab m="practice" ic="🎯" lb="תרגול" />
             <SubTab m="exam" ic="🏆" lb="הסמכה" />
           </div>
+        )}
+
+        {mode==="course" && (
+          <CourseView T={T} openRule={(n) => { setRbQuery(typeof n === "number" ? "כלל " + n : n); setRbOpen(o => ({ ...o, [n]: true })); goMode("rulebook"); window.scrollTo(0,0); }} />
         )}
 
         {mode==="settings" && (
@@ -989,6 +1308,7 @@ function App() {
               <div style={{ fontSize:15, lineHeight:1.7, color:T.text2 }}>ה-Tournament Directors Association קובע חוקי טורניר פוקר ברחבי העולם. למד, תרגל והסמך!</div>
             </div>
             {[
+              ["🎬","קורס דילר","שיעורים עם אנימציות: מהתפקיד ועד הריבר","course"],
               ["📖","לימוד חוקים","6 פרקים, 25+ כללים בעברית","learn"],
               ["🖼️","נספח דוגמאות","8 מצבים אמיתיים עם פתרונות","addendum"],
               ["📚","ספר החוקים המלא","כל 74 הכללים של TDA 2026 + שאל שאלה וקבל את הכלל המתאים (ללא AI)","rulebook"],
