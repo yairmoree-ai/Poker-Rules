@@ -908,7 +908,7 @@ function App() {
 
   const S = {
     wrap: { minHeight:"100vh", background:T.bg, fontFamily:"'Heebo','Arial Hebrew',Arial,sans-serif", direction:"rtl", color:T.text },
-    header: { background:T.headerBg, borderBottom:`1px solid ${T.borderAccent}`, boxShadow:T.shadow, padding:"14px 16px 10px", textAlign:"center", position:"sticky", top:0, zIndex:100, backdropFilter:"blur(12px)" },
+    header: { background:T.headerBg, borderBottom:`1px solid ${T.borderAccent}`, boxShadow:T.shadow, padding:"calc(14px + env(safe-area-inset-top, 0px)) 16px 10px", textAlign:"center", position:"sticky", top:0, zIndex:100, backdropFilter:"blur(12px)" },
     inner: { maxWidth:520, margin:"0 auto", padding:"16px 14px 50px" },
     card: (color) => ({ background:T.bgCard, border:`1px solid ${color}30`, boxShadow:T.shadow, borderRadius:14, padding:"13px 15px", marginBottom:9, cursor:"pointer", display:"flex", alignItems:"center", gap:11, width:"100%", color:T.text, textAlign:"right" }),
     badge: (color) => ({ minWidth:32, height:32, borderRadius:8, background:`${color}28`, border:`1px solid ${color}50`, display:"flex", alignItems:"center", justifyContent:"center", fontWeight:800, fontSize:12, color, flexShrink:0 }),
